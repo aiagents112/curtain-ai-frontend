@@ -76,6 +76,11 @@ export interface WebArCurtainItem {
   id: string;
   name: string;
   category: WebArCategory;
+  /** Pure fabric texture URL rendered onto the AR window overlay */
+  textureUrl: string;
+  /** Preview thumbnail URL displayed in the curtain switcher tray */
+  thumbnailUrl: string;
+  /** Alias for textureUrl for compatibility */
   imageUrl: string;
   colors: string[];
   fabric?: string;

@@ -62,6 +62,12 @@ const DEFAULT_LIGHTING: RoomLightingTelemetry = {
 const WORKER_INTERVAL_MS = 85; // ~12 Hz detection off main thread
 const UI_TELEMETRY_INTERVAL_MS = 450; // ~2 Hz UI updates to prevent React churn
 
+/** Normalizes legacy CDN URLs that accidentally contain spaces in the hostname */
+function normalizeMediaUrl(url?: string): string | null {
+  if (!url) return null;
+  return url.replace(/https?:\/\/Curtain AI-ae\.b-cdn\.net/gi, "https://curtainz-ae.b-cdn.net");
+}
+
 function getCameraErrorMessage(err: unknown): string {
   if (typeof window !== "undefined") {
     const isLocalhost =
@@ -165,17 +171,24 @@ export default function WebArTryOn() {
         if (seen.has(id)) return;
         seen.add(id);
 
-        const imageUrl =
-          item.display_image_url ||
-          item.image_url ||
-          item.images?.[0] ||
+        const textureUrl =
+          normalizeMediaUrl(item.image_url) ||
+          normalizeMediaUrl(item.images?.[1]) ||
+          normalizeMediaUrl(item.display_image_url) ||
+          normalizeMediaUrl(item.images?.[0]) ||
           "/Soft.png";
+        const thumbnailUrl =
+          normalizeMediaUrl(item.display_image_url) ||
+          normalizeMediaUrl(item.images?.[0]) ||
+          textureUrl;
 
         items.push({
           id,
           name: item.name,
           category,
-          imageUrl,
+          textureUrl,
+          thumbnailUrl,
+          imageUrl: textureUrl,
           colors: Array.isArray(item.colors) ? item.colors : [],
           fabric: item.fabric,
           opacity: item.opacity,
@@ -196,11 +209,20 @@ export default function WebArTryOn() {
         seen.add(id);
         seen.add(nameKey);
 
+        const textureUrl =
+          normalizeMediaUrl(entry.image_url) ||
+          normalizeMediaUrl(entry.display_image_url) ||
+          "/Soft.png";
+        const thumbnailUrl =
+          normalizeMediaUrl(entry.display_image_url) || textureUrl;
+
         items.push({
           id,
           name: entry.name,
           category: cat,
-          imageUrl: entry.display_image_url || entry.image_url || "/Soft.png",
+          textureUrl,
+          thumbnailUrl,
+          imageUrl: textureUrl,
           colors: entry.colors ?? [],
           fabric: entry.fabric,
           opacity: entry.opacity,
@@ -249,23 +271,34 @@ export default function WebArTryOn() {
     }
   }, [activeCurtain]);
 
-  // Instantaneous cached curtain texture loader with CORS fallback
+  // Instantaneous cached curtain fabric texture loader with CORS & URL fallback
   useEffect(() => {
-    if (!activeCurtain?.imageUrl) {
+    if (!activeCurtain) {
       activeImageRef.current = null;
       return;
     }
 
-    const url = activeCurtain.imageUrl;
-    const cached = imageCacheRef.current.get(url);
-    if (cached && cached.complete && cached.naturalWidth > 0) {
-      activeImageRef.current = cached;
-      return;
+    const candidates = Array.from(
+      new Set([
+        activeCurtain.textureUrl,
+        activeCurtain.thumbnailUrl,
+        "/Soft.png",
+      ].filter(Boolean))
+    );
+
+    for (let i = 0; i < candidates.length; i++) {
+      const cached = imageCacheRef.current.get(candidates[i]);
+      if (cached && cached.complete && cached.naturalWidth > 0) {
+        activeImageRef.current = cached;
+        return;
+      }
     }
 
     let cancelled = false;
 
-    const loadImg = (useCors: boolean) => {
+    const loadAtIndex = (idx: number, useCors: boolean) => {
+      if (cancelled || idx >= candidates.length) return;
+      const url = candidates[idx];
       const img = new window.Image();
       if (useCors) {
         img.crossOrigin = "anonymous";
@@ -278,14 +311,17 @@ export default function WebArTryOn() {
       img.onerror = () => {
         if (cancelled) return;
         if (useCors) {
-          // Retry without CORS if remote CDN omits Access-Control-Allow-Origin
-          loadImg(false);
+          // Retry same URL without CORS if CDN omits Access-Control-Allow-Origin
+          loadAtIndex(idx, false);
+        } else {
+          // Fall back to next candidate URL
+          loadAtIndex(idx + 1, true);
         }
       };
       img.src = url;
     };
 
-    loadImg(true);
+    loadAtIndex(0, true);
 
     return () => {
       cancelled = true;
@@ -894,7 +930,7 @@ export default function WebArTryOn() {
                 >
                   <div className="relative h-14 w-14 overflow-hidden rounded-lg border border-white/15 bg-neutral-900 sm:h-16 sm:w-16">
                     <Image
-                      src={curtain.imageUrl}
+                      src={curtain.thumbnailUrl}
                       alt={curtain.name}
                       fill
                       sizes="64px"
